@@ -34,7 +34,8 @@ export async function serve({ overrides = {} } = {}) {
 export async function launch() {
   const profile = await mkdtemp(join(tmpdir(), 'math-practice-'));
   // 이름 찾기를 막아 두어 검사 중에는 바깥 네트워크에 닿을 수 없다.
-  const child = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // 창이 가려졌다고 보고 화면 그리기를 멈추면 누르기가 끝나지 않으므로 막는다. 검사 중에 소리도 내지 않는다.
+  const child = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const wsUrl = await new Promise((resolve, reject) => {
     let log = '';
     child.stderr.on('data', (chunk) => {

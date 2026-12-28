@@ -75,6 +75,21 @@ test('A1 처음은 토끼만 켜고 캐릭터별 단계와 테마를 기억한�
   assert.equal(make({ storage }).theme('whale'), 'sea', '껐다 켜도 설정이 남는다');
 });
 
+test('소리는 캐릭터마다 기억하고 모르는 값은 기본값으로 읽는다', () => {
+  const storage = new FakeStorage();
+  const usual = { fx: 'xylo', fxVolume: 80, song: 'off', songVolume: 40, inPlay: false };
+  let store = make({ storage });
+  assert.deepEqual(store.sound('rabbit'), usual);
+  store.setSound('rabbit', { fx: 'box', fxVolume: 0 });
+  store.setSound('rabbit', { song: 'star', inPlay: true });
+  store.setTheme('rabbit', 'sea');
+  store = make({ storage });
+  assert.deepEqual(store.sound('rabbit'), { ...usual, fx: 'box', fxVolume: 0, song: 'star', inPlay: true });
+  assert.deepEqual([store.sound('whale'), store.theme('rabbit')], [usual, 'sea']);
+  storage.setItem('mp1:meta', JSON.stringify({ v: 1, active: ['rabbit'], profiles: { rabbit: { sound: { fx: 'drum', fxVolume: 101, song: 3, songVolume: '5', inPlay: 1 } } } }));
+  assert.deepEqual(make({ storage }).sound('rabbit'), usual);
+});
+
 test('D10 모르는 설정 값은 기본값으로 읽고, 새 버전의 설정은 덮어쓰지 않는다', () => {
   const storage = new FakeStorage();
   storage.setItem('mp1:meta', JSON.stringify({ v: 1, active: ['cat'], profiles: { rabbit: { lv: 9, theme: 'neon' } } }));

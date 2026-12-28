@@ -8,6 +8,11 @@ const test = (window.__test = { queue: setup.queue ?? [], records: () => Object.
 
 env.pickNew = () => test.queue.shift();
 env.owner = 'someone';
+// 낸 효과음과 배경음의 켜짐을 적는다. 소리는 실제로 만든다.
+test.sounds = [];
+const { play, background } = env.sound;
+env.sound.play = (name) => (test.sounds.push(name), play(name));
+env.sound.background = (on) => ((test.music = on), background(on));
 
 if (setup.clock) {
   // 멈춰 있는 시계. advance를 부른 만큼만 흐른다.

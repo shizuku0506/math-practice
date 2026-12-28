@@ -3,6 +3,9 @@
 
 export const CHARACTER_IDS = ['hedgehog', 'whale', 'turtle', 'rabbit'];
 export const THEME_IDS = ['plain', 'forest', 'sea', 'night'];
+export const EFFECT_IDS = ['xylo', 'bubble', 'box', 'off'];
+export const SONG_IDS = ['walk', 'hop', 'star', 'off'];
+const SOUND = { fx: 'xylo', fxVolume: 80, song: 'off', songVolume: 40, inPlay: false }; // 고르기 전의 소리
 export const MAX_SETS = 2000;
 
 const META = 'mp1:meta';
@@ -182,10 +185,11 @@ export function createStore({ storage, locks, wall, runId, every = (fn, ms) => s
     const raw = readJson(META);
     const profiles = {};
     for (const id of CHARACTER_IDS) {
-      const { lv, theme } = raw?.profiles?.[id] ?? {};
+      const { lv, theme, sound } = raw?.profiles?.[id] ?? {};
       profiles[id] = {};
       if (isInt(lv, 1, 3)) profiles[id].lv = lv;
       if (THEME_IDS.includes(theme)) profiles[id].theme = theme;
+      if (sound) profiles[id].sound = soundOf(sound);
     }
     const active = Array.isArray(raw?.active) ? CHARACTER_IDS.filter((id) => raw.active.includes(id)) : [];
     return { v: 1, active: active.length ? active : ['rabbit'], profiles };
@@ -195,6 +199,17 @@ export function createStore({ storage, locks, wall, runId, every = (fn, ms) => s
     // 더 새로운 앱이 쓴 설정은 덮어쓰지 않는다.
     const newer = readJson(META)?.v > 1;
     memoryMeta = !newer && write(META, next) ? null : next;
+  }
+
+  function soundOf(raw) {
+    const volume = (n, usual) => (isInt(n, 0, 100) ? n : usual);
+    return {
+      fx: EFFECT_IDS.includes(raw?.fx) ? raw.fx : SOUND.fx,
+      fxVolume: volume(raw?.fxVolume, SOUND.fxVolume),
+      song: SONG_IDS.includes(raw?.song) ? raw.song : SOUND.song,
+      songVolume: volume(raw?.songVolume, SOUND.songVolume),
+      inPlay: raw?.inPlay === true,
+    };
   }
 
   // ── 진행 중인 세트의 잠금 ──
@@ -246,6 +261,14 @@ export function createStore({ storage, locks, wall, runId, every = (fn, ms) => s
     setTheme(p, theme) {
       const next = meta();
       next.profiles[p].theme = theme;
+      saveMeta(next);
+    },
+
+    sound: (p) => meta().profiles[p].sound ?? { ...SOUND },
+
+    setSound(p, change) {
+      const next = meta();
+      next.profiles[p].sound = soundOf({ ...store.sound(p), ...change });
       saveMeta(next);
     },
 

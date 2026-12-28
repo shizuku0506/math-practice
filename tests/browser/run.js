@@ -206,7 +206,7 @@ test('A1 캐릭터 켜기, 단계, 중간에 나가기, 새로고침', async () 
   await openGuardian(p);
   await p.tap('[data-level="2"]');
   await p.tap('[data-character="whale"]');
-  await p.tap('header button');
+  await p.tap('header > button');
   assert.deepEqual(await p.eval(`[...document.querySelectorAll('.mode')].map((x) => x.firstChild.textContent)`), ['덧셈만', '뺄셈만', '혼합', '가르기만', '모으기만', '혼합']);
   await p.tap('[data-mode="add"]');
   await advance(p, 400);
@@ -225,7 +225,7 @@ test('A1 캐릭터 켜기, 단계, 중간에 나가기, 새로고침', async () 
     await choose(p, id);
     await openGuardian(p);
     assert.equal(await p.eval(`document.querySelector('[data-level][aria-pressed="true"]').dataset.level`), lv);
-    await p.tap('header button');
+    await p.tap('header > button');
     await p.tap('.face-button');
   }
   quiet(p);
@@ -982,14 +982,17 @@ test('D9, D12 다른 화면의 배치와 조작 대상 크기', async () => {
       assert.ok(await p.eval(`document.querySelector('.theme-art').offsetHeight <= innerHeight * 0.2`));
       await p.tap('nav button');
       await step('settings');
-      await p.tap('header button');
+      await p.tap('[data-tab="sound"]');
+      await step('sound');
+      assert.ok(await p.eval(`[...document.querySelectorAll('.volume input, .sound-panel .check-row')].every((e) => e.offsetHeight >= 44)`));
+      await p.tap('header > button');
       if (theme === 'plain') {
         await openGuardian(p);
         await shot(p, `guardian-${width}x${height}`);
         await p.scrollTap('.connect-open');
         assert.deepEqual((await p.eval(LAYOUT)).filter((x) => !/^(스크롤|잘림)/.test(x) || /스크롤 \d+/.test(x) && Number(x.match(/\d+/)[0]) > width), [], `${width}x${height} 보호자`);
         assert.ok(await p.eval(`[...document.querySelectorAll('.guardian label.check-row, #token')].every((e) => e.offsetHeight >= 44)`));
-        await p.scrollTap('header button');
+        await p.scrollTap('header > button');
       }
       await p.tap('[data-mode="add"]');
       await advance(p, 400);
@@ -1017,7 +1020,7 @@ test('D10 캐릭터별 테마와 모르는 테마 값', async () => {
   await p.tap('[data-theme="forest"].theme-card');
   assert.equal(await screenOf(p), 'settings');
   assert.equal(await p.eval('document.documentElement.dataset.theme'), 'forest');
-  await p.tap('header button');
+  await p.tap('header > button');
   assert.equal(await screenOf(p), 'home');
   await p.reload();
   await choose(p, 'turtle');
@@ -1027,7 +1030,7 @@ test('D10 캐릭터별 테마와 모르는 테마 값', async () => {
 test('D11 시험용 코드 없이 실제 앱을 끝까지, 다른 도메인 요청 없음', async () => {
   const p = await chrome.page(server.origin);
   await p.open({ path: '/real/math-practice/' });
-  await p.eval(`window.sounds = 0; for (const k of ['Audio', 'AudioContext', 'webkitAudioContext']) window[k] = new Proxy(class {}, { construct() { sounds++; return {}; } }); navigator.vibrate = () => sounds++`);
+  await p.eval(`window.sounds = 0; window.Audio = new Proxy(class {}, { construct() { sounds++; return {}; } }); navigator.vibrate = () => sounds++`);
   await choose(p);
   await p.tap('[data-mode="join"]');
   await sleep(450);
@@ -1050,6 +1053,72 @@ test('D11 시험용 코드 없이 실제 앱을 끝까지, 다른 도메인 요�
   quiet(p);
 });
 
+test('D16 소리를 고르고 크기를 바꾸면 캐릭터마다 기억하고, 문제 화면의 배경음은 고른 때만 튼다', async () => {
+  const p = await fresh({ setup: { clock: true, queue: [Q('+', 3, 2), Q('+', 1, 2)] }, meta: metaOf({ rabbit: { lv: 2 }, whale: {} }) });
+  const sounds = () => p.eval('__test.sounds.splice(0)');
+  const saved = (id = 'rabbit') => p.eval(`JSON.parse(localStorage['mp1:meta']).profiles.${id}.sound`);
+  await choose(p);
+  await sounds();
+  await p.tap('[data-mode="add"]');
+  assert.equal(await p.eval('__test.music'), false);
+  await sounds();
+  await press(p, 5); // 시작 잠금
+  assert.deepEqual(await sounds(), []);
+  await advance(p, 400);
+  await p.tap('.hint-open');
+  await press(p, 9);
+  assert.deepEqual(await sounds(), ['tap', 'hint', 'tap', 'wrong']);
+  await advance(p, 800);
+  await press(p, 5);
+  await advance(p, 1400);
+  await finish(p, { count: 9 });
+  assert.deepEqual((await sounds()).slice(0, 2), ['tap', 'right']);
+  assert.equal(await screenOf(p), 'result');
+  await p.tap('.result .plain-button');
+
+  await p.tap('nav button');
+  await p.tap('[data-tab="sound"]');
+  await p.tap('[data-group="fx"] [data-sound="bubble"]');
+  assert.deepEqual((await sounds()).slice(-2), ['tap', 'right'], '고르면 바로 들려준다');
+  assert.ok(await p.eval(`document.querySelector('#songVolume').disabled && document.querySelector('#in-play').disabled`));
+  await p.tap('[data-group="song"] [data-sound="hop"]');
+  const bar = await p.eval(`(() => { const r = document.querySelector('#fxVolume').getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2, w: r.width }; })()`);
+  await p.touch('touchStart', [{ x: bar.x + bar.w * 0.3, y: bar.y }]);
+  await p.touch('touchEnd', []);
+  const now = await saved();
+  assert.ok(now.fxVolume >= 20 && now.fxVolume <= 40, `크기 ${now.fxVolume}`);
+  assert.deepEqual({ ...now, fxVolume: 0 }, { fx: 'bubble', fxVolume: 0, song: 'hop', songVolume: 40, inPlay: false });
+  await p.tap('header > button');
+  assert.equal(await p.eval('__test.music'), true);
+  await p.tap('[data-mode="add"]');
+  assert.equal(await p.eval('__test.music'), false);
+  await advance(p, 400);
+  await p.tap('.quit');
+  await p.tap('nav button');
+  await p.tap('[data-tab="sound"]');
+  await p.tap('label[for="in-play"]');
+  await p.tap('header > button');
+  await p.tap('[data-mode="add"]');
+  assert.equal(await p.eval('__test.music'), true);
+  await p.tap('.quit');
+  await p.tap('.face-button');
+  assert.equal(await p.eval('__test.music'), false, '캐릭터를 고르는 화면은 조용하다');
+
+  await p.reload();
+  await choose(p, 'whale');
+  await p.tap('nav button');
+  await p.tap('[data-tab="sound"]');
+  const chosen = () => p.eval(`[...document.querySelectorAll('.sound-choice[aria-pressed="true"]')].map((b) => b.dataset.sound)`);
+  assert.deepEqual(await chosen(), ['xylo', 'off']);
+  await p.tap('header > button');
+  await p.tap('.face-button');
+  await choose(p, 'rabbit');
+  await p.tap('nav button');
+  await p.tap('[data-tab="sound"]');
+  assert.deepEqual(await chosen(), ['bubble', 'hop']);
+  quiet(p);
+});
+
 test('D13 보호자 버튼은 3초를 이어서 눌러야 열린다', async () => {
   const p = await fresh();
   await choose(p);
@@ -1068,7 +1137,7 @@ test('D13 보호자 버튼은 3초를 이어서 눌러야 열린다', async () =
   await p.touch('touchEnd', []);
   await openGuardian(p);
   assert.equal(await p.eval('visualViewport.scale'), 1);
-  await p.tap('header button');
+  await p.tap('header > button');
   await p.eval(`document.querySelector('.guardian-open').focus()`);
   await p.key('Enter', 'keyDown');
   await advance(p, 2900);

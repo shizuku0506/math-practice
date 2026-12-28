@@ -3,6 +3,7 @@ import { createGame, hintCells, SET_SIZE, TYPE_NAMES } from './practice.js';
 import { createStore } from './store.js';
 import { createSync, createVault, DATA_REPO, ownerFrom } from './sync.js';
 import { CHARACTERS, THEMES, face, homeArt, resultArt, star } from './art.js';
+import { createSound, EFFECTS, SONGS } from './sound.js';
 
 const HOLD = 3000;
 const DOUBLE_TAP = 400; // 화면을 바꾼 탭 뒤 이 시간 안에
@@ -136,6 +137,7 @@ export function browserEnv() {
     setTimeout: (fn, ms) => window.setTimeout(fn, ms),
     clearTimeout: (id) => window.clearTimeout(id),
     online: () => navigator.onLine,
+    sound: createSound({ AudioContext: window.AudioContext ?? window.webkitAudioContext, session: navigator.audioSession }),
   };
 }
 
@@ -177,6 +179,7 @@ export function createApp(root, env) {
   let tapped = null; // 마지막 탭의 자리와 시각
   let entered = null; // 지금 화면을 연 탭
 
+  const { sound } = env;
   const stage = h('div', { class: 'stage' });
   root.replaceChildren(stage);
 
@@ -191,7 +194,14 @@ export function createApp(root, env) {
     stage.scrollTop = 0;
     entered = tapped;
     screen.focus({ preventScroll: true });
+    followMusic();
     return screen;
+  }
+
+  // 배경음은 홈, 설정, 결과에서 나온다. 문제 화면은 고른 경우에만 튼다.
+  function followMusic() {
+    const { screen } = document.documentElement.dataset;
+    sound.background(player !== null && (['home', 'settings', 'result'].includes(screen) || (screen === 'play' && store.sound(player).inPlay)));
   }
 
   const setTheme = (theme) => {
@@ -220,6 +230,7 @@ export function createApp(root, env) {
   function choose(id) {
     player = id;
     setTheme(store.theme(id));
+    sound.apply(store.sound(id));
     showHome();
   }
 
@@ -313,7 +324,54 @@ export function createApp(root, env) {
     );
     const mark = () => cards.forEach((c) => c.setAttribute('aria-pressed', c.dataset.theme === store.theme(player)));
     mark();
-    show('settings', h('header', {}, h('h1', {}, '테마 고르기'), button({ class: 'plain-button', on: { click: showHome } }, '닫기')), h('div', { class: 'theme-cards' }, ...cards));
+
+    const panels = { theme: h('div', { class: 'theme-cards' }, ...cards), sound: soundPanel() };
+    const tabs = [['theme', '테마'], ['sound', '소리']].map(([id, name]) => button({ class: 'tab', 'data-tab': id, on: { click: () => open(id) } }, name));
+    const open = (id) => {
+      tabs.forEach((b) => b.setAttribute('aria-pressed', b.dataset.tab === id));
+      for (const [key, panel] of Object.entries(panels)) panel.hidden = key !== id;
+    };
+    open('theme');
+    show('settings', h('header', {}, h('h1', {}, '설정'), h('div', { class: 'tabs' }, ...tabs), button({ class: 'plain-button', on: { click: showHome } }, '닫기')), ...Object.values(panels));
+  }
+
+  // 고르거나 크기를 바꾸면 바로 들려준다.
+  function soundPanel() {
+    const change = (next) => {
+      store.setSound(player, next);
+      sound.apply(store.sound(player));
+      followMusic();
+      refresh();
+    };
+    const group = (title, list, key, volumeKey, after) => {
+      const choices = list.map(({ id, name }) =>
+        button({ class: 'sound-choice', 'data-sound': id, on: { click: () => (change({ [key]: id }), after?.()) } }, h('b', {}, name), h('span', { class: 'chosen', 'aria-hidden': 'true' }, '✓')),
+      );
+      const slider = h('input', {
+        type: 'range', min: 0, max: 100, step: 10, id: volumeKey,
+        on: { input: () => sound.apply({ ...store.sound(player), [volumeKey]: Number(slider.value) }), change: () => (change({ [volumeKey]: Number(slider.value) }), after?.()) },
+      });
+      const show = (now) => {
+        choices.forEach((b) => b.setAttribute('aria-pressed', b.dataset.sound === now[key]));
+        slider.value = now[volumeKey];
+        slider.disabled = now[key] === 'off';
+      };
+      const box = h('section', { role: 'group', 'aria-label': title, 'data-group': key }, h('h2', {}, title), h('div', { class: 'sound-choices' }, ...choices), h('label', { class: 'volume', for: volumeKey }, '크기', slider));
+      return { box, show };
+    };
+    const effects = group('효과음', EFFECTS, 'fx', 'fxVolume', () => sound.play('right'));
+    const songs = group('배경음', SONGS, 'song', 'songVolume');
+    const inPlay = h('input', { type: 'checkbox', id: 'in-play', on: { change: () => change({ inPlay: inPlay.checked }) } });
+    songs.box.append(h('label', { class: 'check-row', for: 'in-play' }, inPlay, '문제 풀 때도 틀기'));
+    const refresh = () => {
+      const now = store.sound(player);
+      effects.show(now);
+      songs.show(now);
+      inPlay.checked = now.inPlay;
+      inPlay.disabled = now.song === 'off';
+    };
+    refresh();
+    return h('div', { class: 'sound-panel' }, effects.box, songs.box);
   }
 
   // ── 보호자 ──
@@ -453,7 +511,10 @@ export function createApp(root, env) {
     if (ms == null) return;
     timer = env.setTimeout(() => {
       game.tick();
-      if (game.view().phase === 'result') return showResult();
+      if (game.view().phase === 'result') {
+        showResult();
+        return sound.play('done');
+      }
       draw();
       schedule();
     }, Math.ceil(ms));
@@ -469,6 +530,7 @@ export function createApp(root, env) {
   function submit(value, inputToken) {
     const result = game.answer(value, inputToken);
     if (result === 'ignored') return;
+    sound.play(result === 'correct' ? 'right' : 'wrong');
     if (result === 'correct') keep();
     draw();
     schedule();
@@ -545,6 +607,7 @@ export function createApp(root, env) {
     function openHint() {
       const focused = hint.contains(document.activeElement);
       if (!game.openHint()) return;
+      sound.play('hint');
       update();
       if (focused) (hint.querySelector('button') ?? pad.querySelector('button')).focus();
     }
@@ -648,7 +711,17 @@ export function createApp(root, env) {
   window.addEventListener('pointercancel', (e) => {
     if (press?.id === e.pointerId) cancelPress();
   });
-  root.addEventListener('pointerdown', () => (ignoreClick = false), true);
+  root.addEventListener(
+    'pointerdown',
+    (e) => {
+      ignoreClick = false;
+      const pressed = e.target.closest('button');
+      if (pressed && pressed.getAttribute('aria-disabled') !== 'true') sound.play('tap');
+    },
+    true,
+  );
+  // iPhone은 손을 뗄 때부터 소리를 허락한다.
+  for (const type of ['pointerup', 'click', 'keydown']) root.addEventListener(type, () => sound.wake(), true);
   root.addEventListener('keydown', () => (ignoreClick = false), true);
   root.addEventListener(
     'click',
@@ -688,6 +761,7 @@ export function createApp(root, env) {
   document.addEventListener('visibilitychange', () => {
     cancelPress();
     hold?.();
+    sound.hide(document.hidden);
     followVisibility();
   });
   // 돌아왔다는 알림이 빠져도 숫자판이 잠긴 채 남지 않게 한다.

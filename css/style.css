@@ -177,9 +177,23 @@ svg { display: block; width: 100%; height: 100%; }
 .theme-card[aria-pressed="true"] { box-shadow: inset 0 0 0 4px var(--primary); }
 .theme-card[aria-pressed="true"] .theme-using { visibility: visible; }
 
+.tabs { display: flex; gap: 6px; }
+.tab { min-width: 64px; min-height: 44px; font-weight: 700; }
+.tab[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.sound-panel { display: grid; gap: 20px; margin-top: 16px; }
+.sound-panel h2 { margin-bottom: 6px; font-size: 18px; line-height: 24px; }
+.sound-choices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.sound-choice { display: grid; align-content: center; justify-items: center; height: 60px; padding: 0 2px; line-height: 22px; }
+.sound-choice .chosen { visibility: hidden; color: var(--primary); font-weight: 700; }
+.sound-choice[aria-pressed="true"] { border-color: var(--primary); box-shadow: inset 0 0 0 2px var(--primary); }
+.sound-choice[aria-pressed="true"] .chosen { visibility: visible; }
+.volume { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+.volume input { flex: 1; min-width: 0; height: 44px; margin: 0; accent-color: var(--primary); }
+.volume input:focus-visible { outline: 3px solid var(--focus); }
+
 /* ── 보호자 ── */
 
-.guardian { margin-top: 0; }
+.guardian, .settings { margin-top: 0; }
 .guardian section { margin-top: 20px; }
 .guardian h2 { font-size: 18px; }
 .guardian section > * + * { margin-top: 8px; }
@@ -316,6 +330,7 @@ svg { display: block; width: 100%; height: 100%; }
   .modes h2 { margin-bottom: 2px; line-height: 20px; }
   .mode { display: flex; align-items: center; justify-content: space-between; height: 64px; padding: 0 14px; }
   .theme-cards { grid-template-columns: repeat(4, 1fr); }
+  .sound-panel { grid-template-columns: 1fr 1fr; align-items: start; margin-top: 8px; }
 
   .play {
     --text-size: 16px;
