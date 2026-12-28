@@ -136,6 +136,7 @@ class Page {
     if (request.method === 'OPTIONS') return this.send('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: cors });
     const { pathname, search } = new URL(request.url);
     const reply = this.github(request.method, pathname + search, request.postData && JSON.parse(request.postData), request.headers);
+    if (reply?.wait) return; // 응답이 오지 않는 요청
     if (!reply) return this.send('Fetch.failRequest', { requestId, errorReason: 'ConnectionClosed' });
     const headers = Object.entries(reply.headers ?? {}).map(([name, value]) => ({ name, value: String(value) }));
     return this.send('Fetch.fulfillRequest', {
@@ -196,9 +197,9 @@ class Page {
     const screen = await this.eval('document.documentElement.dataset.screen');
     const { last } = this;
     if (last && last.screen !== screen && Math.hypot(at.x - last.at.x, at.y - last.at.y) < 60) await sleep(Math.max(0, 450 - (Date.now() - last.time)));
-    this.last = { at, screen, time: Date.now() };
     await this.touch('touchStart', [at]);
     await this.touch('touchEnd', []);
+    this.last = { at, screen, time: Date.now() }; // 앱은 손을 뗀 때부터 잰다
   }
 
   // 손가락으로 밀 수 있는 상자만 움직여 대상을 화면 안에 넣고 누른다.

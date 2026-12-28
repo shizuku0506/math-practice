@@ -35,6 +35,10 @@ const SYNC_TEXT = {
   'no-owner': '다른 기기와 기록을 합치는 기능은 GitHub Pages 주소로 열었을 때만 쓸 수 있어요.',
 };
 
+// 처음 연결하는 중에 실패하면 토큰을 버리므로 저절로 다시 보내지 않는다.
+const NOT_CONNECTED = '연결하지 못했어요. 잠시 뒤 토큰을 다시 넣어 주세요.';
+const CONNECT_TEXT = { ...SYNC_TEXT, offline: NOT_CONNECTED, limited: NOT_CONNECTED };
+
 const nameOf = (list, id) => list.find((x) => x.id === id).name;
 
 // svg에는 이 저장소에 있는 고정 그림만 넣는다. 받은 값은 항상 글자로 넣는다.
@@ -178,6 +182,7 @@ export function createApp(root, env) {
 
   let tapped = null; // 마지막 탭의 자리와 시각
   let entered = null; // 지금 화면을 연 탭
+  let away = false; // 앱이 뒤로 갔고 아직 돌아온 것을 모른다
 
   const { sound } = env;
   const stage = h('div', { class: 'stage' });
@@ -406,17 +411,20 @@ export function createApp(root, env) {
     const masked = CSS.supports('-webkit-text-security', 'disc') ? 'text' : 'password';
     const token = h('input', { type: masked, id: 'token', autocorrect: 'off', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'github_pat_…' });
     const remember = h('input', { type: 'checkbox', id: 'remember', disabled: !vault.available });
-    let opened = null; // 보호자가 연결 칸을 펼치거나(true) 접었다(false). null이면 만료됐을 때만 펼친다
+    let opened = null; // 보호자가 연결 칸을 펼치거나(true) 접었다(false). null이면 만료됐거나 방금 실패했을 때만 펼친다
     let failed = null; // 방금 연결하지 못한 이유
+    let tries = 0;
     let unsealed = false; // 자동 연결을 골랐지만 토큰을 보관하지 못했다
     const connect = async () => {
       const value = token.value.trim();
       token.value = '';
       if (!value) return token.focus();
       failed = null;
+      const turn = ++tries;
       const code = await sync.connect(value, remember.checked);
-      if (code !== 'ok') failed = code;
-      else opened = null;
+      if (turn !== tries) return; // 기다리는 사이 다른 토큰을 넣었다
+      if (code === 'ok') opened = null;
+      else failed = code === 'off' ? 'offline' : code; // off는 확인하는 사이 다른 탭에서 연결을 해제한 경우다
       unsealed = code === 'ok' && remember.checked && !sync.state().remembered;
       refreshGuardian?.();
     };
@@ -465,11 +473,11 @@ export function createApp(root, env) {
       if (s.damaged + (state.rejected ?? 0)) notes.push(`읽을 수 없는 기록 ${s.damaged + (state.rejected ?? 0)}개는 건너뛰었어요.`);
       trouble.textContent = notes.join(' ');
       connection.dataset.code = code;
-      connection.textContent = state.running ? '확인하고 있어요…' : SYNC_TEXT[code];
-      if (unsealed) connection.append(' 이 브라우저에 토큰을 보관하지 못했어요.');
+      connection.textContent = state.running ? '확인하고 있어요…' : (state.connected ? SYNC_TEXT : CONNECT_TEXT)[code];
+      if (state.connected && unsealed) connection.append(' 이 브라우저에 토큰을 보관하지 못했어요.');
       if (state.connected && !state.remembered) connection.append(' 앱을 새로 열면 토큰을 다시 넣어야 해요.');
       open.hidden = state.connected || code === 'no-owner';
-      form.hidden = open.hidden || !(opened ?? code === 'auth');
+      form.hidden = open.hidden || !(opened ?? (code === 'auth' || failed !== null));
       open.setAttribute('aria-expanded', !form.hidden);
       recheck.hidden = !state.connected;
       disconnect.hidden = !state.connected;
@@ -530,10 +538,10 @@ export function createApp(root, env) {
   function submit(value, inputToken) {
     const result = game.answer(value, inputToken);
     if (result === 'ignored') return;
-    sound.play(result === 'correct' ? 'right' : 'wrong');
     if (result === 'correct') keep();
     draw();
     schedule();
+    sound.play(result === 'correct' ? 'right' : 'wrong');
   }
 
   function keep() {
@@ -607,8 +615,8 @@ export function createApp(root, env) {
     function openHint() {
       const focused = hint.contains(document.activeElement);
       if (!game.openHint()) return;
-      sound.play('hint');
       update();
+      sound.play('hint');
       if (focused) (hint.querySelector('button') ?? pad.querySelector('button')).focus();
     }
 
@@ -711,6 +719,8 @@ export function createApp(root, env) {
   window.addEventListener('pointercancel', (e) => {
     if (press?.id === e.pointerId) cancelPress();
   });
+  // 돌아왔다는 알림이 모두 빠졌어도 누르면 문제와 소리를 잇는다.
+  for (const type of ['pointerdown', 'keydown', 'click']) root.addEventListener(type, () => away && followVisibility(), true);
   root.addEventListener(
     'pointerdown',
     (e) => {
@@ -750,21 +760,23 @@ export function createApp(root, env) {
     hold?.();
   });
   const followVisibility = () => {
-    if (!game) return;
-    if (document.hidden) game.pause();
-    else game.resume();
-    if (draw) {
-      draw();
-      schedule();
+    away = document.hidden;
+    if (game) {
+      if (document.hidden) game.pause();
+      else game.resume();
+      if (draw) {
+        draw();
+        schedule();
+      }
     }
+    sound.hide(document.hidden);
   };
   document.addEventListener('visibilitychange', () => {
     cancelPress();
     hold?.();
-    sound.hide(document.hidden);
     followVisibility();
   });
-  // 돌아왔다는 알림이 빠져도 숫자판이 잠긴 채 남지 않게 한다.
+  // 돌아왔다는 알림이 빠져도 숫자판이 잠기거나 소리가 멈춘 채 남지 않게 한다.
   for (const type of ['pageshow', 'focus']) window.addEventListener(type, followVisibility);
   window.addEventListener('online', () => sync.run());
   window.addEventListener('storage', (e) => {

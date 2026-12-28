@@ -120,6 +120,17 @@ function playBar(ctx, out, { tone, beat, bar, length, tune, chords }, index, at)
 // 귀에는 크기가 제곱에 가깝게 들린다.
 const loudness = (volume, most) => most * (volume / 100) ** 2;
 
+// 소리는 덤이다. 소리 장치의 오류는 여기서 끝내고 채점, 저장, 화면으로 넘기지 않는다.
+const safely =
+  (fn) =>
+  (...args) => {
+    try {
+      fn(...args);
+    } catch {
+      /* 이번 소리만 포기한다 */
+    }
+  };
+
 export function createSound({ AudioContext, session, every = (fn, ms) => setInterval(fn, ms), stop = (id) => clearInterval(id), later = (fn, ms) => setTimeout(fn, ms) }) {
   let ctx = null;
   let master;
@@ -129,51 +140,62 @@ export function createSound({ AudioContext, session, every = (fn, ms) => setInte
   let music = null; // 나오고 있는 곡 { id, out, timer, at, bar }
   let hidden = false;
 
-  // 브라우저는 누른 뒤에만 소리를 허락한다. 누를 때마다 불러 멈춘 소리를 되살린다.
-  function wake() {
-    if (hidden || !AudioContext) return;
+  const resume = safely(() => ctx.resume().catch(() => {}));
+
+  // 끝까지 만들었을 때만 쓴다. 도중에 실패하면 닫고 다음에 누를 때 다시 만든다.
+  function build() {
+    const made = new AudioContext();
     try {
-      if (!ctx) {
-        if (session) session.type = 'ambient'; // 무음 모드를 따르고 다른 앱의 소리를 끊지 않는다
-        ctx = new AudioContext();
-        master = ctx.createDynamicsCompressor(); // 소리가 겹쳐도 찢어지지 않게 한다
-        master.threshold.value = -10;
-        master.connect(ctx.destination);
-        effects = ctx.createGain();
-        effects.gain.value = loudness(config.fxVolume, 1.4);
-        effects.connect(master);
-      }
-      if (ctx.state !== 'running') ctx.resume().catch(() => {});
-      follow();
-    } catch {
-      ctx = null;
+      master = made.createDynamicsCompressor(); // 소리가 겹쳐도 찢어지지 않게 한다
+      master.threshold.value = -10;
+      master.connect(made.destination);
+      effects = made.createGain();
+      effects.gain.value = loudness(config.fxVolume, 1.4);
+      effects.connect(master);
+      ctx = made;
+    } catch (error) {
+      made.close().catch(() => {});
+      throw error;
     }
   }
+
+  // 브라우저는 누른 뒤에만 소리를 허락한다. 누를 때마다 불러 멈춘 소리를 되살린다.
+  const wake = safely(() => {
+    if (hidden || !AudioContext) return;
+    if (!ctx) {
+      safely(() => session && (session.type = 'ambient'))(); // 무음 모드를 따르고 다른 앱의 소리를 끊지 않는다
+      build();
+    }
+    if (ctx.state !== 'running') resume();
+    follow();
+  });
 
   function follow() {
     if (!ctx || (music?.id ?? 'off') === wanted) return;
     if (music) {
       const { out, timer } = music;
-      stop(timer);
-      out.gain.setTargetAtTime(0, ctx.currentTime, 0.06);
-      later(() => out.disconnect(), 500);
       music = null;
+      stop(timer);
+      later(safely(() => out.disconnect()), 500);
+      safely(() => out.gain.setTargetAtTime(0, ctx.currentTime, 0.06))();
     }
     if (wanted === 'off') return;
     const out = ctx.createGain();
     out.gain.value = loudness(config.songVolume, 0.9);
     out.connect(master);
-    music = { id: wanted, out, at: ctx.currentTime + 0.1, bar: 0, timer: every(fill, 250) };
+    music = { id: wanted, out, at: ctx.currentTime + 0.1, bar: 0, timer: every(safely(fill), 250) };
     fill();
   }
 
   function fill() {
+    if (hidden) return; // 장치를 멈추지 못했어도 숨은 동안 이어서 내지 않는다
     const score = SCORES[music.id];
     if (music.at < ctx.currentTime) music.at = ctx.currentTime + 0.05; // 타이머가 늦었으면 밀린 마디를 몰아서 내지 않는다
     while (music.at < ctx.currentTime + AHEAD) {
-      playBar(ctx, music.out, score, music.bar, music.at);
-      music.at += score.bar * score.beat;
-      music.bar = (music.bar + 1) % score.chords.length;
+      const { at, bar } = music;
+      music.at += score.bar * score.beat; // 먼저 넘긴다. 실패한 마디를 되풀이해 쌓지 않는다
+      music.bar = (bar + 1) % score.chords.length;
+      playBar(ctx, music.out, score, bar, at);
     }
   }
 
@@ -181,32 +203,36 @@ export function createSound({ AudioContext, session, every = (fn, ms) => setInte
     wake,
 
     // 캐릭터를 고르거나 설정을 바꿀 때 부른다. 크기는 바로 반영한다.
-    apply(next) {
+    apply: safely((next) => {
       config = next;
       if (!ctx) return;
       effects.gain.setTargetAtTime(loudness(config.fxVolume, 1.4), ctx.currentTime, 0.03);
       music?.out.gain.setTargetAtTime(loudness(config.songVolume, 0.9), ctx.currentTime, 0.03);
-    },
+    }),
 
     // 화면이 바뀔 때 부른다. 같은 곡이면 끊지 않고 이어 간다.
-    background(on) {
+    background: safely((on) => {
       wanted = on ? config.song : 'off';
       follow();
-    },
+    }),
 
-    play(name) {
+    play: safely((name) => {
       const player = PLAYERS[config.fx];
       if (!player || !config.fxVolume) return;
       wake();
       // 아직 소리가 멈춰 있으면 버린다. 쌓아 두었다가 한꺼번에 내지 않는다.
       if (ctx?.state === 'running') player[name](ctx, effects, ctx.currentTime + 0.005);
-    },
+    }),
 
-    // 앱이 뒤로 가면 멈춘다.
-    hide(now) {
+    // 앱이 뒤로 가면 멈추고 돌아오면 잇는다. 같은 값으로 여러 번 불러도 된다.
+    hide: safely((now) => {
       hidden = now;
       if (!ctx) return;
-      (hidden ? ctx.suspend() : ctx.resume()).catch(() => {});
-    },
+      if (hidden) ctx.suspend().catch(() => {});
+      else {
+        resume(); // 멈추는 중이면 아직 running으로 보이므로 상태를 따지지 않는다
+        follow();
+      }
+    }),
   };
 }

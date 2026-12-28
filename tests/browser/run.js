@@ -846,6 +846,68 @@ test('A13-1 연결 실패와 만료에는 미전송 수를 숨기고, 입력란�
   assert.equal(hub.files.size, 1);
 });
 
+test('A13-3 처음 연결이 네트워크나 요청 제한으로 실패하면 토큰을 다시 넣으라고 알린다', async () => {
+  const again = '연결하지 못했어요. 잠시 뒤 토큰을 다시 넣어 주세요.';
+  for (const [what, reply] of [['차단', null], ['서버 오류', { status: 503 }], ['요청 제한', { status: 429, headers: { 'retry-after': '60' } }]]) {
+    const hub = fakeGitHub();
+    let broken = true;
+    let asked = 0;
+    const p = await fresh();
+    await p.intercept((...request) => (asked++, broken ? reply : hub.handle(...request)));
+    await choose(p);
+    await openGuardian(p);
+    const shown = () =>
+      p.eval(`({ says: document.querySelector('.status-sync').textContent, records: document.querySelector('.status-records').textContent, form: document.querySelector('.connect-form').checkVisibility(), token: document.querySelector('#token').value })`);
+    const failed = { says: again, records: '이 기기의 기록 0세트', form: true, token: '' };
+    await connect(p, true);
+    await p.until(`document.querySelector('.status-sync').textContent && !/확인하고/.test(document.querySelector('.status-sync').textContent)`);
+    assert.deepEqual(await shown(), failed, what);
+    await p.scrollTap('.connect-open');
+    assert.deepEqual(await shown(), { ...failed, form: false }, what);
+    await p.scrollTap('.connect-open');
+    assert.deepEqual(await shown(), failed, what);
+    // 버린 토큰으로 저절로 다시 보내지 않는다.
+    const before = asked;
+    await p.eval(`window.dispatchEvent(new Event('online'))`);
+    await advance(p, 120_000);
+    await sleep(200);
+    assert.equal(asked, before, what);
+    // 제한 시간은 실제 시계로 잰다. 기다린 셈 치고 지운다.
+    await p.eval(`localStorage.removeItem('mp1:sync')`);
+    await p.reload();
+    await choose(p);
+    await openGuardian(p);
+
+    // 연결된 뒤의 같은 장애는 토큰을 다시 요구하지 않는다.
+    broken = false;
+    await connect(p, true);
+    await p.until(`/^연결됐어요/.test(document.querySelector('.status-sync').textContent)`);
+    broken = true;
+    await p.scrollTap('.guardian .row button');
+    await p.until(`/자동으로 다시 보내요/.test(document.querySelector('.status-sync').textContent)`);
+    const kept = await shown();
+    assert.deepEqual([kept.form, kept.records], [false, '이 기기의 기록 0세트 · 아직 보내지 않은 기록 0세트'], what);
+    assert.doesNotMatch(kept.says, /토큰을 다시 넣어/, what);
+  }
+
+  // 만료된 뒤 다시 넣은 토큰이 네트워크 문제로 실패해도 입력란은 펼쳐 둔다.
+  const hub = fakeGitHub();
+  let broken = false;
+  const p = await fresh();
+  await p.intercept((...request) => (broken ? null : hub.handle(...request)));
+  await choose(p);
+  await openGuardian(p);
+  await connect(p, true);
+  await p.until(`/^연결됐어요/.test(document.querySelector('.status-sync').textContent)`);
+  hub.token = 'other';
+  await p.scrollTap('.guardian .row button');
+  await p.until(`/만료됐거나/.test(document.querySelector('.status-sync').textContent)`);
+  broken = true;
+  await connect(p, true);
+  await p.until(`document.querySelector('.status-sync').textContent === '${again}'`);
+  assert.equal(await p.eval(`document.querySelector('.connect-form').checkVisibility()`), true);
+});
+
 test('A14 공개 저장소에는 아무것도 보내지 않는다', async () => {
   const hub = fakeGitHub();
   hub.private = false;
@@ -1117,6 +1179,118 @@ test('D16 소리를 고르고 크기를 바꾸면 캐릭터마다 기억하고, 
   await p.tap('[data-tab="sound"]');
   assert.deepEqual(await chosen(), ['bubble', 'hop']);
   quiet(p);
+});
+
+// 소리 장치의 함수가 부를 때마다 실패하게 한다. 실제로 몇 번 실패했는지 센다.
+const breakAudio = (p, names) =>
+  p.eval(`window.faults ??= {}; for (const name of ${JSON.stringify(names)}) AudioContext.prototype[name] = () => { faults[name] = (faults[name] ?? 0) + 1; throw new Error('소리 고장'); }`);
+const setHidden = (p, on, events = ['visibilitychange']) =>
+  p.eval(`Object.defineProperty(document, 'hidden', { configurable: true, value: ${on} }); for (const type of ${JSON.stringify(events)}) (type === 'visibilitychange' ? document : window).dispatchEvent(new Event(type))`);
+const SOUND_ON = { fx: 'xylo', fxVolume: 80, song: 'walk', songVolume: 40, inPlay: true };
+
+test('A7-1 소리가 고장 나도 채점, 저장, 전환, 시간 정지와 결과가 그대로다', async () => {
+  for (const [when, names] of [
+    ['재생 중', ['createOscillator']],
+    ['재생 중 전부', ['createOscillator', 'createGain', 'resume', 'suspend']],
+    ['처음부터', ['createOscillator', 'createGain', 'resume', 'suspend']],
+  ]) {
+    const p = await fresh({ setup: { clock: true, queue: [Q('+', 3, 2), Q('+', 1, 2)] }, meta: metaOf({ rabbit: { lv: 2, sound: SOUND_ON } }) });
+    const progress = () => p.eval(`({ stars: document.querySelectorAll('.stars .on').length, saved: __test.records().map((x) => x.record.q.length), eq: document.querySelector('.eq')?.textContent })`);
+    if (when === '처음부터') await breakAudio(p, names);
+    await choose(p);
+    await p.tap('[data-mode="add"]');
+    await advance(p, 500);
+    if (when !== '처음부터') await breakAudio(p, names);
+    await p.tap('.hint-open');
+    await press(p, 9);
+    assert.match(await text(p, '.feedback'), /다시 생각해 볼까/, when);
+    // 잠금 0.8초 중 0.3초만 지나고 숨긴다. 숨긴 동안은 흐르지 않는다.
+    await advance(p, 300);
+    await setHidden(p, true);
+    await advance(p, 10_000);
+    await setHidden(p, false);
+    const locked = () => p.eval(`document.querySelector('.pad').classList.contains('locked')`);
+    assert.equal(await locked(), true, when);
+    await advance(p, 500);
+    assert.equal(await locked(), false, when);
+    await press(p, 5);
+    assert.deepEqual(await progress(), { stars: 1, saved: [1], eq: '3+2=5' }, `${when} 첫 정답`);
+    await advance(p, PRAISE_AND_LOCK);
+    assert.equal((await progress()).eq, '1+2=?', `${when} 다음 문제`);
+    await finish(p, { count: 9 });
+    assert.equal(await screenOf(p), 'result', when);
+    const [{ record, ...rest }] = await p.eval('__test.records()');
+    assert.deepEqual([record.q.length, record.done, record.q[0].w, record.q[0].h, rest.state], [10, 1, 1, 1, 'pending'], when);
+    await p.tap('.result .plain-button');
+    assert.equal(await screenOf(p), 'home', when);
+    assert.ok(Object.values(await p.eval('faults')).some((n) => n > 0), `${when} 실제로 고장 났다`);
+    quiet(p);
+  }
+});
+
+test('A7-1 정답을 놓는 순간 한 번만 고장 나도 정답은 한 번 저장된다', async () => {
+  const p = await fresh({ setup: { clock: true, queue: [Q('+', 3, 2)] }, meta: metaOf({ rabbit: { lv: 2 } }) });
+  await choose(p);
+  await p.tap('[data-mode="add"]');
+  await advance(p, 500);
+  await p.touch('touchStart', [await p.center('[data-n="5"]')]);
+  await p.eval(`window.faults = 0; AudioContext.prototype.createOscillator = function () { delete AudioContext.prototype.createOscillator; faults++; throw new Error('소리 고장'); }`);
+  await p.touch('touchEnd', []);
+  await advance(p, PRAISE_AND_LOCK);
+  assert.deepEqual(await p.eval(`[faults, document.querySelectorAll('.stars .on').length, __test.records().map((x) => x.record.q.length), document.querySelector('.slot').textContent]`), [1, 1, [1], '?']);
+  quiet(p);
+});
+
+test('A7-2 돌아왔다는 알림이 빠져도 소리가 다시 나고, 숨은 동안은 나지 않는다', async () => {
+  for (const events of [['pageshow'], ['focus'], ['pageshow', 'focus', 'visibilitychange'], []]) {
+    const p = await fresh({ meta: metaOf({ rabbit: { sound: SOUND_ON } }) });
+    await p.eval(`window.made = []; window.notes = 0; { const make = AudioContext.prototype.createOscillator; AudioContext.prototype.createOscillator = function () { notes++; return make.call(this); }; } AudioContext.prototype.createDynamicsCompressor = function () { made.push(this); return new DynamicsCompressorNode(this); }`);
+    await choose(p);
+    const state = (want) => p.until(`made.length === 1 && made[0].state === '${want}'`);
+    await state('running');
+    await setHidden(p, true);
+    await state('suspended');
+    for (const type of ['focus', 'pageshow']) await setHidden(p, true, [type]);
+    await sleep(100);
+    await state('suspended');
+    await setHidden(p, false, events);
+    if (!events.length) await p.tap('nav button'); // 알림이 모두 빠지면 다음에 누를 때 되살린다
+    await state('running');
+    const before = await p.eval('notes');
+    await p.until(`notes > ${before} + 3`); // 배경음이 실제로 이어진다
+    quiet(p);
+  }
+
+  // 문제를 풀다가 알림이 모두 빠져도 누르면 이어진다. 화면 읽기 프로그램은 click만 보낸다.
+  for (const how of ['tap', 'click']) {
+    const p = await fresh({ setup: { clock: true, queue: [Q('+', 3, 2)] }, meta: metaOf({ rabbit: { lv: 2 } }) });
+    await choose(p);
+    await p.tap('[data-mode="add"]');
+    await advance(p, 500);
+    await setHidden(p, true);
+    await advance(p, 10_000);
+    await setHidden(p, false, []);
+    if (how === 'tap') await press(p, 5);
+    else await p.eval(`document.querySelector('[data-n="5"]').click()`);
+    assert.deepEqual(await p.eval(`[document.querySelectorAll('.stars .on').length, __test.records().map((x) => x.record.sec)]`), [1, [0]], how);
+    quiet(p);
+  }
+});
+
+test('A13-3 먼저 넣은 토큰의 늦은 결과가 새 연결의 안내를 바꾸지 않는다', async () => {
+  const hub = fakeGitHub();
+  const p = await fresh();
+  let hold = true;
+  await p.intercept((method, path, body, headers) => (hold ? { status: 200, data: {}, wait: true } : hub.handle(method, path, body, headers)));
+  await choose(p);
+  await openGuardian(p);
+  await connect(p, false);
+  await p.until(`/확인하고/.test(document.querySelector('.status-sync').textContent)`);
+  hold = false;
+  await connect(p, false);
+  await p.until(`/^연결됐어요/.test(document.querySelector('.status-sync').textContent)`);
+  await p.scrollTap('.guardian .row button:last-child');
+  assert.deepEqual(await p.eval(`[document.querySelector('.connect-form').checkVisibility(), document.querySelector('.status-sync').textContent]`), [false, '']);
 });
 
 test('D13 보호자 버튼은 3초를 이어서 눌러야 열린다', async () => {
