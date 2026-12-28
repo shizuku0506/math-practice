@@ -1,0 +1,70 @@
+/* 색과 모서리만 둔다. 값은 docs/DESIGN.md §5를 따른다. */
+
+:root,
+[data-theme="plain"] {
+  --bg: #F7F7F4;
+  --surface: #FFFFFF;
+  --shade: #E6E9ED;
+  --text: #1F2933;
+  --primary: #1F5FA8;
+  --on-primary: #FFFFFF;
+  --correct: #1B7040;
+  --retry: #9A4B00;
+  --dot-a: #1F5FA8;
+  --dot-b: #B4531A;
+  --border: #74808E;
+  --focus: #7A2E8E;
+  --star: #A87400;
+  --radius: 8px;
+}
+
+[data-theme="forest"] {
+  --bg: #F3F6EA;
+  --surface: #FFFEF8;
+  --shade: #E3EAD2;
+  --text: #24352A;
+  --primary: #2F6B3C;
+  --on-primary: #FFFFFF;
+  --correct: #2A6A3A;
+  --retry: #97480F;
+  --dot-a: #7A4A21;
+  --dot-b: #1F7480;
+  --border: #6F8064;
+  --focus: #6B2F9A;
+  --star: #A06F00;
+  --radius: 14px;
+}
+
+[data-theme="sea"] {
+  --bg: #EAF5F8;
+  --surface: #FFFFFF;
+  --shade: #D3E8EF;
+  --text: #12343F;
+  --primary: #0F6378;
+  --on-primary: #FFFFFF;
+  --correct: #1F6E4A;
+  --retry: #8F4E00;
+  --dot-a: #0F6378;
+  --dot-b: #B83F35;
+  --border: #5F8894;
+  --focus: #7A2E8E;
+  --star: #9A6B00;
+  --radius: 18px;
+}
+
+[data-theme="night"] {
+  --bg: #1B2340;
+  --surface: #28325A;
+  --shade: #3A4676;
+  --text: #F5F3E7;
+  --primary: #F2C14E;
+  --on-primary: #1B2340;
+  --correct: #8EE0A8;
+  --retry: #FFC27A;
+  --dot-a: #8FC7FF;
+  --dot-b: #FFB68A;
+  --border: #8C97C4;
+  --focus: #FFFFFF;
+  --star: #F2C14E;
+  --radius: 14px;
+}
